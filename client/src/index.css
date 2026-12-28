@@ -58,3 +58,10 @@ dd {
   outline: 3px solid var(--teal);
   outline-offset: 2px;
 }
+
+@media print {
+  :root {
+    --ground: #ffffff;
+    font-size: 81.25%;
+  }
+}

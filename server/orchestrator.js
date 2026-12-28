@@ -161,7 +161,7 @@ Return ONLY valid JSON (no markdown, no code fences) with this exact structure:
 }
 
 Budget values must be numbers (no $ sign). Include exactly ${dayCount} days. Be specific with real place names and realistic costs.
-Each of morning, afternoon and evening is one real place, and no place repeats. "place" is only its name.
+Each of morning, afternoon and evening is one real place, and no place repeats. "place" is only its name. Always fill in "cost": write the word for "free" when there is nothing to pay.
 Choose places from the research findings when they suit the trip, and base their costs on the prices listed there, converted to US dollars.
 If the research findings contain a TRAVEL WARNING, summarize it in "warning" in 1-2 plain sentences, and don't describe the destination as an ordinary holiday or name a place as open unless the findings say so. Otherwise leave "warning" empty.
 Write every text value, the title included, in ${language}. Keep the JSON keys in English and the costs in US dollars.`;

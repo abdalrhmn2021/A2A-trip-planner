@@ -19,6 +19,30 @@ function firstLanguage() {
   return navigator.language?.startsWith("ar") ? "ar" : "en";
 }
 
+/** The last plan, kept in this browser so that a refresh doesn't lose it. */
+function savedPlan() {
+  try {
+    const plan = JSON.parse(localStorage.getItem("lastPlan"));
+    return plan?.trip && STRINGS[plan.lang] && plan.data?.days?.length > 0
+      ? plan
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePlan(plan) {
+  try {
+    if (plan) localStorage.setItem("lastPlan", JSON.stringify(plan));
+    else localStorage.removeItem("lastPlan");
+  } catch {
+    // Not saved; the plan still shows until the page is closed.
+  }
+}
+
+const isFree = (cost) =>
+  /^\$?\s*0+(\.0+)?\s*\$?$/.test(String(cost ?? "").trim());
+
 function clamp(value, [min, max]) {
   return Math.min(max, Math.max(min, Math.round(Number(value)) || min));
 }
@@ -88,7 +112,7 @@ function Place({ period, slot, destination, t }) {
       <dl className="facts">
         <Fact label={t.where} value={slot.location} />
         <Fact label={t.duration} value={slot.duration} />
-        <Fact label={t.cost} value={slot.cost} />
+        <Fact label={t.cost} value={isFree(slot.cost) ? t.free : slot.cost} />
       </dl>
       {slot.tip && (
         <p className="placeTip">
@@ -104,6 +128,38 @@ function Place({ period, slot, destination, t }) {
         {t.openMap}
       </a>
     </li>
+  );
+}
+
+function DayPlaces({ day, destination, t }) {
+  return (
+    <ol className="places">
+      {PERIODS.filter((p) => day[p]).map((p) => (
+        <Place
+          key={p}
+          period={p}
+          slot={day[p]}
+          destination={destination}
+          t={t}
+        />
+      ))}
+    </ol>
+  );
+}
+
+/** Every day in full, for paper and PDF only; the screen shows one day at a time. */
+function PrintedDays({ days, destination, t }) {
+  return (
+    <div className="printedDays">
+      {days.map((day, i) => (
+        <section key={i}>
+          <h3>
+            {t.day} {i + 1}: {day.title}
+          </h3>
+          <DayPlaces day={day} destination={destination} t={t} />
+        </section>
+      ))}
+    </div>
   );
 }
 
@@ -134,17 +190,7 @@ function Days({ days, destination, t }) {
       </nav>
       <div className="dayPlan" key={index}>
         <h3 className="dayTitle">{day.title}</h3>
-        <ol className="places">
-          {PERIODS.filter((p) => day[p]).map((p) => (
-            <Place
-              key={p}
-              period={p}
-              slot={day[p]}
-              destination={destination}
-              t={t}
-            />
-          ))}
-        </ol>
+        <DayPlaces day={day} destination={destination} t={t} />
       </div>
       {days.length > 1 && (
         <div className="dayMoves">
@@ -236,17 +282,28 @@ function Tips({ data, t }) {
 /** The plan keeps the language it was written in, even if the page's language changes later. */
 function Result({ plan }) {
   const t = STRINGS[plan.lang];
-  const { data, destination, research } = plan;
+  const { data, trip, research, restored } = plan;
+  const { destination } = trip;
   const titleRef = useRef(null);
 
+  // A plan restored after a refresh stays where it is; a new one is scrolled to.
   useEffect(() => {
+    if (restored) return;
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     titleRef.current?.focus({ preventScroll: true });
     titleRef.current?.scrollIntoView({
       behavior: calm ? "auto" : "smooth",
       block: "start",
     });
-  }, []);
+  }, [restored]);
+
+  // The page title becomes the PDF's suggested file name.
+  const print = () => {
+    const title = document.title;
+    document.title = data.title;
+    window.print();
+    document.title = title;
+  };
 
   return (
     <article className="result" dir={t.dir} lang={plan.lang}>
@@ -255,6 +312,13 @@ function Result({ plan }) {
           {data.title}
         </h2>
         <p className="resultIntro">{data.overview}</p>
+        <button
+          type="button"
+          className="quietButton printButton"
+          onClick={print}
+        >
+          {t.print}
+        </button>
         {research?.warning && (
           <TravelWarning
             url={research.warning.url}
@@ -265,9 +329,8 @@ function Result({ plan }) {
         <ResearchNotice mode={research?.mode} t={t} />
       </header>
 
-      {data.days?.length > 0 && (
-        <Days days={data.days} destination={destination} t={t} />
-      )}
+      <Days days={data.days} destination={destination} t={t} />
+      <PrintedDays days={data.days} destination={destination} t={t} />
 
       <div className="pair">
         {data.accommodation && (
@@ -351,16 +414,16 @@ function logText(data) {
 
 function App() {
   const [lang, setLang] = useState(firstLanguage);
-  const [form, setForm] = useState({
-    destination: "",
-    days: 3,
-    budget: 2000,
-    people: 2,
+  const [plan, setPlan] = useState(() => {
+    const saved = savedPlan();
+    return saved && { ...saved, restored: true };
   });
+  const [form, setForm] = useState(
+    () => plan?.trip ?? { destination: "", days: 3, budget: 2000, people: 2 },
+  );
   const [planning, setPlanning] = useState(false);
   const [statuses, setStatuses] = useState(IDLE);
   const [events, setEvents] = useState([]);
-  const [plan, setPlan] = useState(null);
   const [error, setError] = useState(null);
   const sourceRef = useRef(null);
   const t = STRINGS[lang];
@@ -384,12 +447,17 @@ function App() {
     setPlanning(false);
   };
 
-  const reset = () => {
+  const clear = () => {
     stop();
     setPlan(null);
     setError(null);
     setEvents([]);
     setStatuses(IDLE);
+  };
+
+  const newTrip = () => {
+    clear();
+    savePlan(null);
   };
 
   const startPlanning = (event) => {
@@ -401,7 +469,7 @@ function App() {
     for (const key of Object.keys(LIMITS))
       trip[key] = clamp(form[key], LIMITS[key]);
     setForm(trip);
-    reset();
+    clear();
     setPlanning(true);
 
     const source = new EventSource(
@@ -423,12 +491,14 @@ function App() {
         setStatuses((prev) => ({ ...prev, [data.agentName]: "completed" }));
       } else if (data.type === "result") {
         stop();
-        setPlan({
+        const next = {
           data: data.itinerary,
           research: data.research,
-          destination,
+          trip,
           lang,
-        });
+        };
+        setPlan(next);
+        savePlan(next);
       } else if (data.type === "error") {
         stop();
         setError(data.code ?? "GENERIC");
@@ -504,7 +574,11 @@ function App() {
               {planning ? t.planning : t.plan}
             </button>
             {(planning || plan || error) && (
-              <button type="button" className="quietButton" onClick={reset}>
+              <button
+                type="button"
+                className="quietButton"
+                onClick={planning ? clear : newTrip}
+              >
                 {planning ? t.cancel : t.clear}
               </button>
             )}

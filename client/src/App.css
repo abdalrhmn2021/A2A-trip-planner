@@ -521,6 +521,14 @@
   text-underline-offset: 3px;
 }
 
+.printButton {
+  margin-top: 14px;
+}
+
+.printedDays {
+  display: none;
+}
+
 /* Technical log */
 
 .log {
@@ -591,5 +599,69 @@
   *::after {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* Paper and PDF: the plan alone, with every day in full. */
+
+@media print {
+  @page {
+    margin: 16mm;
+  }
+
+  .page {
+    max-width: none;
+    padding: 0;
+  }
+
+  .top,
+  .form,
+  .error,
+  .days,
+  .log,
+  .printButton {
+    display: none;
+  }
+
+  .result {
+    margin-top: 0;
+  }
+
+  .printedDays {
+    display: block;
+    margin-top: 20px;
+  }
+
+  .printedDays h3 {
+    margin: 16px 0;
+    font-size: 1.25rem;
+    font-weight: 600;
+    break-after: avoid;
+  }
+
+  .printedDays section {
+    break-inside: avoid;
+  }
+
+  .place {
+    padding-bottom: 18px;
+    break-inside: avoid;
+  }
+
+  .place::before,
+  .place::after,
+  .warning,
+  .notice,
+  .placeTip,
+  .costBar,
+  .costBar span {
+    print-color-adjust: exact;
+  }
+
+  .block,
+  .tips,
+  .sources {
+    padding-inline: 0;
+    break-inside: avoid;
   }
 }
