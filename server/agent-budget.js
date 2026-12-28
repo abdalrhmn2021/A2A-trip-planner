@@ -2,6 +2,7 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import { ChatGroq } from "@langchain/groq";
+import { aiErrorReason, aiErrorReply } from "./ai-error.js";
 
 const PORT = 3011;
 
@@ -47,10 +48,11 @@ app.post("/", async (req, res) => {
 
   try {
     const model = new ChatGroq({
-  model: "openai/gpt-oss-120b",
-  apiKey: process.env.GROQ_API_KEY,
-  temperature: 0,
-});
+      model: "openai/gpt-oss-120b",
+      apiKey: process.env.GROQ_API_KEY,
+      temperature: 0,
+      maxRetries: 2,
+    });
     const response = await model.invoke(text);
     const result = response.content || "";
 
@@ -72,6 +74,10 @@ app.post("/", async (req, res) => {
     });
   } catch (err) {
     console.error(`[budget-agent] Error:`, err);
+    // A wrong key fails every AI step, so say so at once. Anything else falls back to a rough split.
+    if (aiErrorReason(err) === "INVALID_KEY") {
+      return res.json(aiErrorReply(err, id));
+    }
     const destinationMatch = text.match(/Destination:\s*(.+)/);
     const destination = destinationMatch?.[1]?.trim() || "the destination";
     const fallback =

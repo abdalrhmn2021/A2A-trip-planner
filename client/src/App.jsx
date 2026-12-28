@@ -1,471 +1,534 @@
 import { useEffect, useRef, useState } from "react";
+import { STRINGS } from "./strings.js";
 import "./App.css";
 
-const AGENT_ICONS = { search: "🔍", budget: "💰", itinerary: "🗺️" };
+const API_URL = "http://localhost:3013/api/a2a/stream";
+const AGENTS = ["search", "budget", "itinerary"];
+const PERIODS = ["morning", "afternoon", "evening"];
+const CATEGORIES = ["accommodation", "food", "transport", "activities", "misc"];
+const LIMITS = { days: [1, 14], budget: [100, 1000000], people: [1, 20] };
+const IDLE = { search: "pending", budget: "pending", itinerary: "pending" };
 
-function AgentCard({ name, status, card }) {
-  const labels = { pending: "Pending", working: "Working...", completed: "Completed" };
+function firstLanguage() {
+  try {
+    const saved = localStorage.getItem("lang");
+    if (saved === "ar" || saved === "en") return saved;
+  } catch {
+    // Storage can be blocked; the browser's language decides then.
+  }
+  return navigator.language?.startsWith("ar") ? "ar" : "en";
+}
 
+function clamp(value, [min, max]) {
+  return Math.min(max, Math.max(min, Math.round(Number(value)) || min));
+}
+
+const money = (value) => `$${(Number(value) || 0).toLocaleString("en-US")}`;
+
+function Progress({ statuses, t }) {
   return (
-    <div className={`agentCard agentCard--${status}`}>
-      <div className="agentIcon">{AGENT_ICONS[name]}</div>
-      <div className="agentName">{name.charAt(0).toUpperCase() + name.slice(1)}</div>
-      {card ? (
-        <>
-          <div className="agentUrl">{card.url}</div>
-          <div className="agentSkill">{card.skills?.[0]?.name}</div>
-          <div className="discoveredBadge">Discovered</div>
-        </>
-      ) : null}
-      <div className={`agentStatus agentStatus--${status}`}>{labels[status]}</div>
-    </div>
+    <ol className="progress" aria-live="polite">
+      {AGENTS.map((name) => (
+        <li key={name} className={`step step--${statuses[name]}`}>
+          <span className="stepMark" aria-hidden="true" />
+          <span className="stepName">{t.steps[name]}</span>
+          <span className="stepStatus">{t.status[statuses[name]]}</span>
+        </li>
+      ))}
+    </ol>
   );
 }
 
-const PHASE_LABELS = {
-  discovery: "Discovery",
-  parallel: "Parallel Tasks",
-  synthesis: "Synthesis",
-};
+function ProtocolLog({ events, t }) {
+  const boxRef = useRef(null);
 
-const PHASE_MESSAGES = {
-  discovery: "Fetching agent cards via GET /.well-known/agent.json",
-  parallel: "Dispatching search + budget tasks in parallel via POST / (JSON-RPC 2.0)",
-  synthesis: "Awaiting both results, then sending itinerary task sequentially",
-};
-
-function PhaseBanner({ phase }) {
-  if (!phase) return null;
-  return (
-    <div className={`phaseBanner phaseBanner--${phase}`}>
-      <span className="phaseBannerLabel">{PHASE_LABELS[phase]}</span>
-      <span className="phaseBannerMsg">{PHASE_MESSAGES[phase]}</span>
-    </div>
-  );
-}
-
-const LOG_TYPE_COLORS = {
-  phase: "#60a5fa",
-  agent_discovered: "#34d399",
-  task_sent: "#fbbf24",
-  task_done: "#4ade80",
-  result: "#a78bfa",
-  error: "#f87171",
-};
-
-function ProtocolLog({ events }) {
-  const bottomRef = useRef(null);
-
+  // Scroll inside the box only, so the page itself never jumps.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
   }, [events]);
 
   return (
-    <div className="protocolLog">
-      <div className="protocolLogHeader">Protocol Log</div>
-      <div className="protocolLogBody">
+    <details className="log">
+      <summary>{t.showLog}</summary>
+      <div className="logBody" dir="ltr" ref={boxRef}>
         {events.map((e, i) => (
-          <div key={i} className="protocolLogEntry">
-            <span className="protocolLogTime">{e.ts}</span>
-            <span
-              className="protocolLogType"
-              style={{ color: LOG_TYPE_COLORS[e.type] ?? "#e2e8f0" }}
-            >
-              [{e.type}]
-            </span>
-            <span className="protocolLogText">{e.text}</span>
+          <div key={i}>
+            {e.time} [{e.type}] {e.text}
           </div>
         ))}
-        <div ref={bottomRef} />
       </div>
+    </details>
+  );
+}
+
+function Fact({ label, value }) {
+  if (!value) return null;
+  return (
+    <div className="fact">
+      <dt>{label}</dt>
+      <dd>{value}</dd>
     </div>
   );
 }
 
-function DayCard({ day }) {
-  const [open, setOpen] = useState(false);
-  const periods = [
-    { key: "morning", label: "Morning", icon: "🌅" },
-    { key: "afternoon", label: "Afternoon", icon: "☀️" },
-    { key: "evening", label: "Evening", icon: "🌙" },
-  ];
+/** One place: its name as the heading, everything about it underneath. */
+function Place({ period, slot, destination, t }) {
+  const name = slot.place || slot.activity;
+  const mapQuery = [slot.place, slot.location, destination]
+    .filter(Boolean)
+    .join(", ");
 
   return (
-    <div className={`dayCard ${open ? "dayCard--open" : ""}`}>
-      <button className="dayHeader" onClick={() => setOpen(!open)}>
-        <span className="dayNumber">Day {day.day}</span>
-        <span className="dayTitle">{day.title}</span>
-        <span className="dayChevron">{open ? "▾" : "▸"}</span>
-      </button>
-      {open && (
-        <div className="dayBody">
-          {periods.map(({ key, label, icon }) => {
-            const slot = day[key];
-            if (!slot) return null;
-            return (
-              <div key={key} className={`timeSlot timeSlot--${key}`}>
-                <div className="timeLabel">
-                  <span className="timeIcon">{icon}</span> {label}
-                </div>
-                <div className="timeActivity">{slot.activity}</div>
-                <div className="timeMeta">
-                  {slot.location && <span className="timeLocation">{slot.location}</span>}
-                  {slot.cost && <span className="timeCost">{slot.cost}</span>}
-                </div>
-              </div>
-            );
-          })}
+    <li className="place">
+      <p className="placeTime">{t[period]}</p>
+      <h4 className="placeName">{name}</h4>
+      {slot.place && slot.activity && (
+        <p className="placeText">{slot.activity}</p>
+      )}
+      <dl className="facts">
+        <Fact label={t.where} value={slot.location} />
+        <Fact label={t.duration} value={slot.duration} />
+        <Fact label={t.cost} value={slot.cost} />
+      </dl>
+      {slot.tip && (
+        <p className="placeTip">
+          <strong>{t.tip}:</strong> {slot.tip}
+        </p>
+      )}
+      <a
+        className="mapLink"
+        href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`}
+        target="_blank"
+        rel="noreferrer"
+      >
+        {t.openMap}
+      </a>
+    </li>
+  );
+}
+
+function Days({ days, destination, t }) {
+  const [index, setIndex] = useState(0);
+  const headingRef = useRef(null);
+  const day = days[index];
+
+  const goTo = (next) => {
+    setIndex(next);
+    headingRef.current?.scrollIntoView({ block: "start" });
+  };
+
+  return (
+    <section className="days">
+      <nav className="dayNav" aria-label={t.dayNav} ref={headingRef}>
+        {days.map((d, i) => (
+          <button
+            key={i}
+            type="button"
+            className="dayButton"
+            aria-current={i === index ? "true" : undefined}
+            onClick={() => setIndex(i)}
+          >
+            {t.day} {i + 1}
+          </button>
+        ))}
+      </nav>
+      <div className="dayPlan" key={index}>
+        <h3 className="dayTitle">{day.title}</h3>
+        <ol className="places">
+          {PERIODS.filter((p) => day[p]).map((p) => (
+            <Place
+              key={p}
+              period={p}
+              slot={day[p]}
+              destination={destination}
+              t={t}
+            />
+          ))}
+        </ol>
+      </div>
+      {days.length > 1 && (
+        <div className="dayMoves">
+          <button
+            type="button"
+            className="quietButton"
+            disabled={index === 0}
+            onClick={() => goTo(index - 1)}
+          >
+            {t.previousDay}
+          </button>
+          <button
+            type="button"
+            className="quietButton"
+            disabled={index === days.length - 1}
+            onClick={() => goTo(index + 1)}
+          >
+            {t.nextDay}
+          </button>
         </div>
       )}
-    </div>
+    </section>
   );
 }
 
-function BudgetChart({ budget }) {
-  const categories = [
-    { key: "accommodation", label: "Accommodation", color: "#10a37f" },
-    { key: "food", label: "Food", color: "#38bdf8" },
-    { key: "transport", label: "Transport", color: "#a78bfa" },
-    { key: "activities", label: "Activities", color: "#fb923c" },
-    { key: "misc", label: "Misc", color: "#94a3b8" },
-  ];
-
-  const total = budget.total || categories.reduce((s, c) => s + (budget[c.key] || 0), 0);
-  const max = Math.max(...categories.map((c) => budget[c.key] || 0), 1);
+function Costs({ budget, t }) {
+  const sum = CATEGORIES.reduce((s, key) => s + (Number(budget[key]) || 0), 0);
+  const total = Number(budget.total) || sum;
+  const max = Math.max(...CATEGORIES.map((key) => Number(budget[key]) || 0), 1);
 
   return (
-    <div className="budgetCard">
-      <div className="budgetTitle">Budget Breakdown</div>
-      <div className="budgetBars">
-        {categories.map(({ key, label, color }) => {
-          const val = budget[key] || 0;
-          const pct = (val / max) * 100;
-          return (
-            <div key={key} className="budgetRow">
-              <span className="budgetLabel">{label}</span>
-              <div className="budgetBarTrack">
-                <div className="budgetBarFill" style={{ width: `${pct}%`, background: color }} />
-              </div>
-              <span className="budgetAmount">${val.toLocaleString()}</span>
-            </div>
-          );
-        })}
-      </div>
-      <div className="budgetFooter">
-        <div className="budgetTotal">
-          <span>Total</span>
-          <strong>${total.toLocaleString()}</strong>
+    <section className="block">
+      <h3 className="blockTitle">{t.costs}</h3>
+      <dl className="costs">
+        {CATEGORIES.map((key) => (
+          <div key={key} className="costRow">
+            <dt>{t.categories[key]}</dt>
+            <dd>{money(budget[key])}</dd>
+            <span className="costBar" aria-hidden="true">
+              <span
+                style={{
+                  width: `${((Number(budget[key]) || 0) / max) * 100}%`,
+                }}
+              />
+            </span>
+          </div>
+        ))}
+        <div className="costRow costRow--total">
+          <dt>{t.total}</dt>
+          <dd>{money(total)}</dd>
         </div>
-        {budget.perPerson > 0 && (
-          <div className="budgetPerPerson">
-            <span>Per person</span>
-            <strong>${budget.perPerson.toLocaleString()}</strong>
+        {Number(budget.perPerson) > 0 && (
+          <div className="costRow">
+            <dt>{t.perPerson}</dt>
+            <dd>{money(budget.perPerson)}</dd>
           </div>
         )}
-        {budget.verdict && <div className="budgetVerdict">{budget.verdict}</div>}
-      </div>
-    </div>
+      </dl>
+      {budget.verdict && <p className="verdict">{budget.verdict}</p>}
+      <p className="note">{t.estimate}</p>
+    </section>
   );
 }
 
-function TipsList({ title, icon, tips }) {
-  const [open, setOpen] = useState(false);
-  if (!tips || tips.length === 0) return null;
-
-  return (
-    <div className="tipsSection">
-      <button className="tipsHeader" onClick={() => setOpen(!open)}>
-        <span>{icon} {title}</span>
-        <span className="dayChevron">{open ? "▾" : "▸"}</span>
-      </button>
-      {open && (
-        <ul className="tipsList">
-          {tips.map((tip, i) => (
-            <li key={i} className="tipItem">{tip}</li>
-          ))}
-        </ul>
-      )}
-    </div>
+function Tips({ data, t }) {
+  const groups = ["transportTips", "diningTips", "travelTips"].filter(
+    (key) => data[key]?.length,
   );
-}
-
-function ResultView({ data }) {
-  if (typeof data === "string") {
-    return <div className="resultFallback">{data}</div>;
-  }
-
+  if (groups.length === 0) return null;
   return (
-    <div className="resultView">
-      <div className="overviewCard">
-        <h2 className="overviewTitle">{data.title}</h2>
-        <p className="overviewText">{data.overview}</p>
-      </div>
-
-      {data.accommodation && (
-        <div className="accomCard">
-          <div className="accomIcon">🏨</div>
-          <div className="accomInfo">
-            <div className="accomName">{data.accommodation.name}</div>
-            <div className="accomPrice">{data.accommodation.pricePerNight}/night</div>
-            {data.accommodation.notes && (
-              <div className="accomNotes">{data.accommodation.notes}</div>
-            )}
+    <section className="tips">
+      <h3 className="blockTitle">{t.tips}</h3>
+      <div className="tipGroups">
+        {groups.map((key) => (
+          <div key={key}>
+            <h4>{t[key]}</h4>
+            <ul>
+              {data[key].map((tip, i) => (
+                <li key={i}>{tip}</li>
+              ))}
+            </ul>
           </div>
-        </div>
-      )}
-
-      {data.days && data.days.length > 0 && (
-        <div className="daysSection">
-          <div className="sectionLabel">Itinerary</div>
-          {data.days.map((day) => (
-            <DayCard key={day.day} day={day} />
-          ))}
-        </div>
-      )}
-
-      {data.budget && <BudgetChart budget={data.budget} />}
-
-      <div className="tipsGroup">
-        <TipsList title="Transport Tips" icon="🚌" tips={data.transportTips} />
-        <TipsList title="Dining Tips" icon="🍜" tips={data.diningTips} />
-        <TipsList title="Travel Tips" icon="💡" tips={data.travelTips} />
+        ))}
       </div>
+    </section>
+  );
+}
+
+/** The plan keeps the language it was written in, even if the page's language changes later. */
+function Result({ plan }) {
+  const t = STRINGS[plan.lang];
+  const { data, destination, research } = plan;
+  const titleRef = useRef(null);
+
+  useEffect(() => {
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    titleRef.current?.focus({ preventScroll: true });
+    titleRef.current?.scrollIntoView({
+      behavior: calm ? "auto" : "smooth",
+      block: "start",
+    });
+  }, []);
+
+  return (
+    <article className="result" dir={t.dir} lang={plan.lang}>
+      <header className="resultHead">
+        <h2 className="resultTitle" ref={titleRef} tabIndex={-1}>
+          {data.title}
+        </h2>
+        <p className="resultIntro">{data.overview}</p>
+        {research?.warning && (
+          <TravelWarning
+            url={research.warning.url}
+            summary={data.warning}
+            t={t}
+          />
+        )}
+        <ResearchNotice mode={research?.mode} t={t} />
+      </header>
+
+      {data.days?.length > 0 && (
+        <Days days={data.days} destination={destination} t={t} />
+      )}
+
+      <div className="pair">
+        {data.accommodation && (
+          <section className="block">
+            <h3 className="blockTitle">{t.stay}</h3>
+            <p className="stayName">{data.accommodation.name}</p>
+            {data.accommodation.pricePerNight && (
+              <p className="stayPrice">
+                {data.accommodation.pricePerNight} {t.perNight}
+              </p>
+            )}
+            <p className="placeText">{data.accommodation.notes}</p>
+          </section>
+        )}
+        {data.budget && <Costs budget={data.budget} t={t} />}
+      </div>
+
+      <Tips data={data} t={t} />
+      <Sources sources={safeSources(research?.sources)} t={t} />
+    </article>
+  );
+}
+
+const safeSources = (sources) =>
+  (sources ?? []).filter((s) => /^https?:\/\//.test(s.url));
+
+/** Says where the places came from; shows nothing when no source had any. */
+function ResearchNotice({ mode, t }) {
+  if (!t.research[mode]) return null;
+  return <p className={`notice notice--${mode}`}>{t.research[mode]}</p>;
+}
+
+/** Shown before the plan, because it matters more than the plan. */
+function TravelWarning({ url, summary, t }) {
+  return (
+    <div className="warning" role="alert">
+      <h3>{t.warningTitle}</h3>
+      <p>{summary || t.warningText}</p>
+      <a href={url} target="_blank" rel="noreferrer">
+        {t.warningLink}
+      </a>
     </div>
   );
 }
 
-function formatLogEntry(data) {
+function Sources({ sources, t }) {
+  if (sources.length === 0) return null;
+  return (
+    <section className="sources">
+      <h3>{t.sources}</h3>
+      <ul>
+        {sources.map((source) => (
+          <li key={source.url}>
+            <a href={source.url} target="_blank" rel="noreferrer" dir="auto">
+              {source.title}
+            </a>
+          </li>
+        ))}
+      </ul>
+      <p>{t.guideLicense}</p>
+    </section>
+  );
+}
+
+function logText(data) {
   switch (data.type) {
     case "phase":
-      return `Phase → ${data.phase}: ${data.message}`;
+      return `${data.phase}: ${data.message}`;
     case "agent_discovered":
       return `${data.agentName} agent card fetched from ${data.card?.url}`;
     case "task_sent":
-      return `task ${data.taskId?.slice(0, 12)}… sent to ${data.agentName} agent`;
+      return `${data.taskId?.slice(0, 12)}… sent to ${data.agentName} agent`;
     case "task_done":
-      return `task ${data.taskId?.slice(0, 12)}… completed by ${data.agentName} agent`;
+      return `${data.taskId?.slice(0, 12)}… completed by ${data.agentName} agent`;
     case "result":
       return "Itinerary received";
-    case "error":
-      return `Error: ${data.message}`;
     default:
-      return JSON.stringify(data);
+      return data.message ?? "";
   }
 }
 
 function App() {
-  const [destination, setDestination] = useState("");
-  const [days, setDays] = useState(7);
-  const [budget, setBudget] = useState(2000);
-  const [people, setPeople] = useState(2);
-  const [planning, setPlanning] = useState(false);
-  const [itinerary, setItinerary] = useState(null);
-  const [error, setError] = useState(null);
-
-  // A2A-specific state
-  const [agentCards, setAgentCards] = useState({ search: null, budget: null, itinerary: null });
-  const [agentStatuses, setAgentStatuses] = useState({
-    search: "pending",
-    budget: "pending",
-    itinerary: "pending",
+  const [lang, setLang] = useState(firstLanguage);
+  const [form, setForm] = useState({
+    destination: "",
+    days: 3,
+    budget: 2000,
+    people: 2,
   });
-  const [phase, setPhase] = useState(null);
-  const [eventLog, setEventLog] = useState([]);
-
-  const planningRef = useRef(false);
-  const esRef = useRef(null);
+  const [planning, setPlanning] = useState(false);
+  const [statuses, setStatuses] = useState(IDLE);
+  const [events, setEvents] = useState([]);
+  const [plan, setPlan] = useState(null);
+  const [error, setError] = useState(null);
+  const sourceRef = useRef(null);
+  const t = STRINGS[lang];
 
   useEffect(() => {
-    return () => {
-      if (esRef.current) esRef.current.close();
-    };
-  }, []);
+    document.documentElement.lang = lang;
+    document.documentElement.dir = t.dir;
+    document.title = t.title;
+    try {
+      localStorage.setItem("lang", lang);
+    } catch {
+      // Not saved; the choice still holds until the page is closed.
+    }
+  }, [lang, t]);
 
-  const appendLog = (data) => {
-    const ts = new Date().toISOString().slice(11, 23);
-    setEventLog((prev) => [...prev, { ts, type: data.type, text: formatLogEntry(data) }]);
-  };
+  useEffect(() => () => sourceRef.current?.close(), []);
 
-  const startPlanning = () => {
-    if (!destination.trim() || planning) return;
-
-    setPlanning(true);
-    planningRef.current = true;
-    setItinerary(null);
-    setError(null);
-    setAgentCards({ search: null, budget: null, itinerary: null });
-    setAgentStatuses({ search: "pending", budget: "pending", itinerary: "pending" });
-    setPhase(null);
-    setEventLog([]);
-
-    const params = new URLSearchParams({
-      destination: destination.trim(),
-      days: String(days),
-      budget: String(budget),
-      people: String(people),
-    });
-
-    const es = new EventSource(`http://localhost:3013/api/a2a/stream?${params}`);
-    esRef.current = es;
-
-    es.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      appendLog(data);
-
-      if (data.type === "phase") {
-        setPhase(data.phase);
-      } else if (data.type === "agent_discovered") {
-        setAgentCards((prev) => ({ ...prev, [data.agentName]: data.card }));
-      } else if (data.type === "task_sent") {
-        setAgentStatuses((prev) => ({ ...prev, [data.agentName]: "working" }));
-      } else if (data.type === "task_done") {
-        setAgentStatuses((prev) => ({ ...prev, [data.agentName]: "completed" }));
-      } else if (data.type === "result") {
-        setItinerary(data.itinerary);
-        setPlanning(false);
-        planningRef.current = false;
-        es.close();
-        esRef.current = null;
-      } else if (data.type === "error") {
-        setError(data.message);
-        setPlanning(false);
-        planningRef.current = false;
-        es.close();
-        esRef.current = null;
-      }
-    };
-
-    es.onerror = () => {
-      if (planningRef.current) {
-        setError("Connection lost. Please try again.");
-        setPlanning(false);
-        planningRef.current = false;
-      }
-      es.close();
-      esRef.current = null;
-    };
+  const stop = () => {
+    sourceRef.current?.close();
+    sourceRef.current = null;
+    setPlanning(false);
   };
 
   const reset = () => {
-    if (esRef.current) {
-      esRef.current.close();
-      esRef.current = null;
-    }
-    setPlanning(false);
-    planningRef.current = false;
-    setItinerary(null);
+    stop();
+    setPlan(null);
     setError(null);
-    setAgentCards({ search: null, budget: null, itinerary: null });
-    setAgentStatuses({ search: "pending", budget: "pending", itinerary: "pending" });
-    setPhase(null);
-    setEventLog([]);
+    setEvents([]);
+    setStatuses(IDLE);
   };
 
-  const anyActive = planning || itinerary !== null || eventLog.length > 0;
+  const startPlanning = (event) => {
+    event?.preventDefault();
+    const destination = form.destination.trim();
+    if (!destination || planning) return;
+
+    const trip = { destination };
+    for (const key of Object.keys(LIMITS))
+      trip[key] = clamp(form[key], LIMITS[key]);
+    setForm(trip);
+    reset();
+    setPlanning(true);
+
+    const source = new EventSource(
+      `${API_URL}?${new URLSearchParams({ ...trip, lang })}`,
+    );
+    sourceRef.current = source;
+
+    source.onmessage = (message) => {
+      const data = JSON.parse(message.data);
+      const time = new Date().toLocaleTimeString("en-GB");
+      setEvents((prev) => [
+        ...prev,
+        { time, type: data.type, text: logText(data) },
+      ]);
+
+      if (data.type === "task_sent") {
+        setStatuses((prev) => ({ ...prev, [data.agentName]: "working" }));
+      } else if (data.type === "task_done") {
+        setStatuses((prev) => ({ ...prev, [data.agentName]: "completed" }));
+      } else if (data.type === "result") {
+        stop();
+        setPlan({
+          data: data.itinerary,
+          research: data.research,
+          destination,
+          lang,
+        });
+      } else if (data.type === "error") {
+        stop();
+        setError(data.code ?? "GENERIC");
+      }
+    };
+
+    source.onerror = () => {
+      stop();
+      setError("CONNECTION");
+    };
+  };
+
+  const field = (key) => ({
+    className: "input",
+    value: form[key],
+    disabled: planning,
+    onChange: (e) => setForm((prev) => ({ ...prev, [key]: e.target.value })),
+  });
+
+  const numberField = (key, step = 1) => (
+    <label className="field">
+      <span>{t[key]}</span>
+      <input
+        {...field(key)}
+        type="number"
+        inputMode="numeric"
+        min={LIMITS[key][0]}
+        max={LIMITS[key][1]}
+        step={step}
+        onBlur={() =>
+          setForm((prev) => ({ ...prev, [key]: clamp(prev[key], LIMITS[key]) }))
+        }
+      />
+    </label>
+  );
 
   return (
-    <div className="appShell">
-      <header className="appHeader">
-        <div className="appHeaderInner">
-          <div className="appTitle">A2A Trip Planner</div>
-          <div className="appSubtitle">Agent-to-Agent protocol — independent HTTP servers, JSON-RPC 2.0, runtime discovery</div>
+    <div className="page">
+      <header className="top">
+        <div>
+          <h1 className="topTitle">{t.title}</h1>
+          <p className="topIntro">{t.intro}</p>
         </div>
+        <button
+          type="button"
+          className="quietButton"
+          lang={lang === "ar" ? "en" : "ar"}
+          onClick={() => setLang(lang === "ar" ? "en" : "ar")}
+        >
+          {t.switchTo}
+        </button>
       </header>
 
-      <main className="appMain">
-        <section className="formPanel">
-          <div className="formGrid">
-            <div className="formField formField--wide">
-              <label className="formLabel">Destination</label>
-              <input
-                className="formInput"
-                type="text"
-                value={destination}
-                onChange={(e) => setDestination(e.target.value)}
-                placeholder="e.g. Tokyo, Japan"
-                disabled={planning}
-              />
-            </div>
-            <div className="formField">
-              <label className="formLabel">Days</label>
-              <input
-                className="formInput"
-                type="number"
-                min={1}
-                max={30}
-                value={days}
-                onChange={(e) => setDays(Number(e.target.value))}
-                disabled={planning}
-              />
-            </div>
-            <div className="formField">
-              <label className="formLabel">Budget (USD)</label>
-              <input
-                className="formInput"
-                type="number"
-                min={100}
-                step={100}
-                value={budget}
-                onChange={(e) => setBudget(Number(e.target.value))}
-                disabled={planning}
-              />
-            </div>
-            <div className="formField">
-              <label className="formLabel">Travelers</label>
-              <input
-                className="formInput"
-                type="number"
-                min={1}
-                max={20}
-                value={people}
-                onChange={(e) => setPeople(Number(e.target.value))}
-                disabled={planning}
-              />
-            </div>
-          </div>
-          <div className="formActions">
+      <main>
+        <form className="form" onSubmit={startPlanning} noValidate>
+          <label className="field field--wide">
+            <span>{t.destination}</span>
+            <input
+              {...field("destination")}
+              type="text"
+              placeholder={t.destinationHint}
+            />
+          </label>
+          {numberField("days")}
+          {numberField("budget", 100)}
+          {numberField("people")}
+          <div className="actions">
             <button
-              className="planButton"
-              onClick={startPlanning}
-              disabled={planning || !destination.trim()}
+              type="submit"
+              className="mainButton"
+              disabled={planning || !form.destination.trim()}
             >
-              {planning ? "Planning..." : "Plan Trip"}
+              {planning ? t.planning : t.plan}
             </button>
-            {anyActive && (
-              <button className="resetButton" onClick={reset}>
-                Reset
+            {(planning || plan || error) && (
+              <button type="button" className="quietButton" onClick={reset}>
+                {planning ? t.cancel : t.clear}
               </button>
             )}
           </div>
-        </section>
+        </form>
 
-        {anyActive && <PhaseBanner phase={phase} />}
-
-        {anyActive && (
-          <section className="agentPanel">
-            <div className="agentPanelTitle">Agent Status</div>
-            <div className="agentGrid">
-              <AgentCard name="search" status={agentStatuses.search} card={agentCards.search} />
-              <AgentCard name="budget" status={agentStatuses.budget} card={agentCards.budget} />
-              <AgentCard name="itinerary" status={agentStatuses.itinerary} card={agentCards.itinerary} />
-            </div>
-          </section>
-        )}
-
-        {eventLog.length > 0 && <ProtocolLog events={eventLog} />}
+        {planning && <Progress statuses={statuses} t={t} />}
 
         {error && (
-          <div className="errorBanner">
-            <strong>Error:</strong> {error}
+          <div className="error" role="alert">
+            <h2>{t.errorTitle}</h2>
+            <p>{t.errors[error] ?? t.errors.GENERIC}</p>
+            <button
+              type="button"
+              className="mainButton"
+              onClick={startPlanning}
+            >
+              {t.retry}
+            </button>
           </div>
         )}
 
-        {itinerary && (
-          <section className="resultPanel">
-            <div className="resultPanelTitle">Your Itinerary</div>
-            <ResultView data={itinerary} />
-          </section>
-        )}
+        {plan && <Result plan={plan} />}
+        {events.length > 0 && <ProtocolLog events={events} t={t} />}
       </main>
     </div>
   );

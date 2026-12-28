@@ -2,6 +2,7 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import { ChatGroq } from "@langchain/groq";
+import { aiErrorReply } from "./ai-error.js";
 
 const PORT = 3012;
 
@@ -47,10 +48,11 @@ app.post("/", async (req, res) => {
 
   try {
     const model = new ChatGroq({
-  model: "openai/gpt-oss-120b",
-  apiKey: process.env.GROQ_API_KEY,
-  temperature: 0,
-});
+      model: "openai/gpt-oss-120b",
+      apiKey: process.env.GROQ_API_KEY,
+      temperature: 0,
+      maxRetries: 2,
+    });
     const response = await model.invoke(text);
     const result = response.content || "";
 
@@ -72,54 +74,7 @@ app.post("/", async (req, res) => {
     });
   } catch (err) {
     console.error(`[itinerary-agent] Error:`, err);
-    const destinationMatch = text.match(/-\s*Destination:\s*(.+)/);
-    const destination = destinationMatch?.[1]?.trim() || "the destination";
-    const dayCountMatch = text.match(/-\s*Duration:\s*(\d+)\s+days/);
-    const dayCount = Number(dayCountMatch?.[1]) || 7;
-    const fallback = {
-      title: `Trip to ${destination}`,
-      overview: "The AI synthesis service is temporarily unavailable, so this is a basic fallback itinerary.",
-      accommodation: {
-        name: "A centrally located hotel or guesthouse",
-        pricePerNight: "$100",
-        notes: "Choose a well-reviewed property near public transportation.",
-      },
-      days: Array.from({ length: dayCount }, (_, index) => ({
-        day: index + 1,
-        title: `Explore ${destination}`,
-        morning: { activity: "Visit a well-known local landmark", location: "Central district", cost: "$20" },
-        afternoon: { activity: "Explore local neighborhoods and museums", location: "City center", cost: "$25" },
-        evening: { activity: "Enjoy a local dinner", location: "Nearby dining area", cost: "$30" },
-      })),
-      budget: {
-        accommodation: 0,
-        food: 0,
-        transport: 0,
-        activities: 0,
-        misc: 0,
-        total: 0,
-        perPerson: 0,
-        verdict: "Estimate unavailable - verify live prices",
-      },
-      transportTips: ["Use public transportation.", "Confirm routes in advance.", "Allow extra travel time."],
-      diningTips: ["Try popular local restaurants.", "Check opening hours.", "Compare menu prices."],
-      travelTips: ["Verify live prices.", "Keep a backup booking.", "Check local conditions."],
-    };
-
-    res.json({
-      jsonrpc: "2.0",
-      result: {
-        id: taskId,
-        status: { state: "completed" },
-        artifacts: [
-          {
-            name: "result",
-            parts: [{ type: "text", text: JSON.stringify(fallback) }],
-          },
-        ],
-      },
-      id,
-    });
+    res.json(aiErrorReply(err, id));
   }
 });
 

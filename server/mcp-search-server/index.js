@@ -11,9 +11,21 @@ import {
 } from "duck-duck-scrape";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { travelGuide } from "./travel-guide.js";
 
 function createServer() {
   const server = new McpServer({ name: "serp-search-mcp", version: "1.0.0" });
+
+  server.tool(
+    "travel_guide",
+    "Real sights, activities, restaurants and hotels of a destination, from Wikivoyage. Returns JSON.",
+    { destination: z.string().describe("City or region, in English or Arabic") },
+    async ({ destination }) => {
+      console.log(`[MCP] travel_guide: ${destination}`);
+      const guide = await travelGuide(destination);
+      return { content: [{ type: "text", text: JSON.stringify(guide) }] };
+    },
+  );
 
   server.tool(
   "web_search",
